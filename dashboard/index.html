@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WHIPO design audit</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23257de0'/%3E%3Cpath d='M4 8l2.5 2.5L12 5' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>WHIPO design audit</h1>
+      <p class="sub" id="fileline">Web ↔ app consistency · read-only</p>
+    </div>
+  </div>
+  <div class="runbox">
+    <span id="runstate" class="runstate" aria-live="polite"></span>
+    <button id="runbtn" class="btn primary" type="button">Run audit now</button>
+    <button id="themebtn" class="btn ghost icon" type="button" title="Switch light/dark" aria-label="Switch light or dark theme">◐</button>
+  </div>
+</header>
+
+<div id="banners"></div>
+
+<nav class="tabs" role="tablist" aria-label="Dashboard sections">
+  <a href="#/overview" data-tab="overview" role="tab">Overview</a>
+  <a href="#/pairs" data-tab="pairs" role="tab">Web ↔ app pairs</a>
+  <a href="#/findings" data-tab="findings" role="tab">Inconsistencies</a>
+  <a href="#/comments" data-tab="comments" role="tab">Client comments</a>
+  <a href="#/handoff" data-tab="handoff" role="tab">Dev handoff</a>
+  <a href="#/runs" data-tab="runs" role="tab">Runs</a>
+</nav>
+
+<main id="view" tabindex="-1">
+  <p class="muted pad">Loading…</p>
+</main>
+
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

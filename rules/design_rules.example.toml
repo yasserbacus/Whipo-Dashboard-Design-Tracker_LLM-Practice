@@ -1,0 +1,114 @@
+# WHIPO design rules – template. Copy to rules/design_rules.toml (kept out of git) and add your own.
+#
+# Page keys (from config.toml): provider-web, provider-app, seeker-web, seeker-app
+# Severity: high | medium | low | info
+# All text matching is case-insensitive unless a rule says otherwise.
+#
+# Four rule types:
+#   [[terms]]       – a preferred term and the wording to avoid (per side/page)
+#   [[variants]]    – spellings that must be unified; the minority usage is flagged
+#   [[pattern]]     – a design choice that frames in a scope must (or must not) follow
+#   [sentence_case] – button/CTA copy must be sentence case
+#
+# Each rule is independent, so you can add, disable (enabled = false) or remove them freely.
+
+# ---------------------------------------------------------------------------
+# Terminology
+# ---------------------------------------------------------------------------
+[[terms]]
+id = "seeker-my-purchases"
+title = "Seeker side says \"My purchases\", not \"My bookings\""
+scope = ["seeker-web", "seeker-app"]
+prefer = "My purchases"
+avoid = ["My bookings", "My booking"]
+severity = "high"
+source = "Example rule"
+
+[[terms]]
+id = "provider-my-bookings"
+title = "Provider side says \"My bookings\", not \"My purchases\""
+scope = ["provider-web", "provider-app"]
+prefer = "My bookings"
+avoid = ["My purchases", "My purchase"]
+severity = "high"
+source = "Example rule"
+
+[[terms]]
+id = "provider-expires-not-pay-by"
+title = "Provider side uses \"Expires [date], [time]\"; \"Pay by\" stays on the seeker side"
+scope = ["provider-web", "provider-app"]
+prefer = "Expires"
+avoid = ["Pay by"]
+severity = "medium"
+source = "Example rule"
+
+# A regex form: flag two states merged into one label, e.g. "Verified & Active".
+# [[terms]]
+# id = "states-distinct"
+# title = "Account states stay distinct"
+# scope = ["provider-web", "provider-app"]
+# avoid_regex = ["\\b(verified|active)\\s*(/|&|and|or)\\s*(verified|active)\\b"]
+# severity = "high"
+# source = "Where this decision came from"
+
+# ---------------------------------------------------------------------------
+# Spellings that must be unified (the less-used form is flagged)
+# ---------------------------------------------------------------------------
+[[variants]]
+id = "brand-casing"
+title = "Brand name casing"
+forms = ["Whipo", "WHIPO"]
+case_sensitive = true
+severity = "medium"
+
+[[variants]]
+id = "log-in"
+title = "Log in wording"
+forms = ["Log in", "Login", "Sign in"]
+severity = "low"
+
+[[variants]]
+id = "sign-up"
+title = "Sign up wording"
+forms = ["Sign up", "Signup", "Register"]
+severity = "low"
+
+# ---------------------------------------------------------------------------
+# Design choices (patterns)
+#
+# mode = "always"   → every frame in scope must satisfy require_* and must not match forbid_*
+# mode = "adoption" → if SOME frames in scope follow the pattern, the frames that don't are
+#                     flagged ("one section adopted the new design, others did not")
+#
+# scope keys: pages (page keys), section (regex), frame (regex)
+# conditions: require_text / forbid_text (regex on visible text)
+#             require_component / forbid_component (regex on component or layer name)
+# ---------------------------------------------------------------------------
+[[pattern]]
+id = "booking-details-action-bar"
+title = "Mobile booking details show the action bar"
+pages = ["provider-app", "seeker-app"]
+frame = "(?i)booking.?details"
+require_component = "(?i)action.?bar"
+mode = "adoption"
+severity = "medium"
+source = "Example rule"
+
+[[pattern]]
+id = "no-default-placeholder-copy"
+title = "No placeholder copy left in screens"
+pages = ["provider-web", "provider-app", "seeker-web", "seeker-app"]
+forbid_text = "(?i)lorem ipsum|\\bTODO\\b|\\bTBD\\b|placeholder text|\\[insert"
+mode = "always"
+severity = "medium"
+source = "Polish pass checklist"
+
+# ---------------------------------------------------------------------------
+# Sentence case for buttons/CTAs (copy is short, sentence case)
+# ---------------------------------------------------------------------------
+[sentence_case]
+enabled = true
+families = "(?i)button|btn|cta"
+severity = "low"
+# Words that may stay capitalised mid-sentence. Multi-word names are matched as whole phrases.
+proper_nouns = ["Whipo", "WHIPO", "Google", "Facebook", "Apple", "OTP", "ID", "PDF", "FAQ", "I", "OK"]

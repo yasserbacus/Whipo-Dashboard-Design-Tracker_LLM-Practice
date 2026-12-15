@@ -1,0 +1,6 @@
+.env
+config.toml
+rules/design_rules.toml
+data/
+__pycache__/
+*.pyc

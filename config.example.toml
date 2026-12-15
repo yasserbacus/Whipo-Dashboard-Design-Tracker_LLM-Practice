@@ -1,0 +1,203 @@
+# WHIPO design audit – configuration template.
+# Copy this file to config.toml (kept out of git) and fill in your own Figma file, pages and team.
+# The tool is READ-ONLY: it only calls Figma GET endpoints and never writes to Figma.
+# Your Figma token goes in .env (FIGMA_TOKEN=...), never in this file.
+
+[figma]
+file_key = "YOUR_FIGMA_FILE_KEY"          # the part after figma.com/design/ in the file's URL
+# Depth of the light-weight structure call (pages > sections > frames) used to map
+# comments on non-audited pages, list Scratch drafts and find deprecated components.
+# 3 = pages, sections, top-level frames. 0 disables it (saves one API call per changed run).
+structure_depth = 3
+request_timeout_s = 300
+# If Figma asks us to wait longer than this (rate limit), we stop and use cached data.
+max_rate_limit_wait_s = 120
+# How audited pages are fetched:
+#   "auto"    = small pages in one request; big pages a few sections at a time (low memory)
+#   "page"    = always one request per page (fewest API calls, most memory)
+#   "section" = always in parts
+fetch_strategy = "auto"
+# Size of one request in "parts" mode, counted in nodes of the shallow structure index
+# (about 1.5 per screen). Lower = less memory per request but more API calls.
+max_nodes_per_request = 200
+version_history_pages = 2                 # 50 versions per page
+
+# ---------------------------------------------------------------------------
+# Audited pages. Pairs are formed between pages with the same `side`.
+# `id` is the Figma page id (node-id in the page URL, "-" becomes ":");
+# `name` is used as a fallback if the id changes.
+# ---------------------------------------------------------------------------
+[[pages]]
+key = "provider-web"
+name = "Provider - Web"
+id = "1:1"
+side = "provider"
+platform = "web"
+
+[[pages]]
+key = "provider-app"
+name = "App – Provider"
+id = "1:2"
+side = "provider"
+platform = "app"
+
+[[pages]]
+key = "seeker-web"
+name = "Seeker - Web"
+id = "1:3"
+side = "seeker"
+platform = "web"
+
+[[pages]]
+key = "seeker-app"
+name = "App - Seeker"
+id = "1:4"
+side = "seeker"
+platform = "app"
+
+# Pages that are NOT audited but are used for hints:
+#  - drafts: sections here are suggested as possible counterparts ("exists only as a draft")
+#  - deprecated: instances of components that live here are flagged
+[reference_pages]
+drafts = ["Scratch"]
+deprecated = ["Old and deleted"]
+components = ["Components"]
+
+# ---------------------------------------------------------------------------
+# Team roster: used to classify comment authors and to tag developers.
+# figma_handles must match the Figma display name exactly (case-insensitive).
+# role: client | designer | developer | pm
+# areas (developers): page keys whose design changes they should be tagged on.
+# ---------------------------------------------------------------------------
+[[team]]
+name = "Client"
+figma_handles = ["Client Reviewer"]
+role = "client"
+
+[[team]]
+name = "Design team"
+figma_handles = ["Design Team"]
+role = "designer"
+
+# Add `figma_handles = ["..."]` if a developer also comments in Figma.
+[[team]]
+name = "Web developer"
+tag = "@dev-web"
+role = "developer"
+areas = ["provider-web", "seeker-web"]
+
+[[team]]
+name = "App developer"
+tag = "@dev-app"
+role = "developer"
+areas = ["provider-app", "seeker-app"]
+
+[comments]
+# Authors not in the roster are treated as this role (they are listed on the dashboard so you can add them).
+unknown_author_role = "client"
+# Replies that mean "the designer thinks this is handled".
+done_words = ["done", "addressed", "fixed", "updated", "applied", "got this"]
+stale_after_days = 7
+
+# ---------------------------------------------------------------------------
+# Pairing (web <-> app)
+# ---------------------------------------------------------------------------
+[pairing]
+section_threshold = 0.6
+frame_threshold = 0.55
+# Minimum size for a frame inside a section to count as a screen.
+min_screen_width = 280
+min_screen_height = 300
+
+# Words that mean the same thing in frame names (first one wins). Used only for pairing.
+synonyms = [
+  ["photos", "images"],
+  ["log in", "login", "sign in"],
+  ["sign up", "signup", "register"],
+]
+
+# Force section groups that names alone can't match. Names are matched case-insensitively
+# against the full section name OR the part after "|" (e.g. "Help Center (v0.4 content)").
+# [[pairing.overrides]]
+# side = "provider"
+# web = ["Help Center"]
+# app = ["Help and support"]
+
+# Sections that are expected to exist on one platform only (no "missing counterpart" finding).
+# Regex, matched against the section name.
+[pairing.expected_unpaired]
+web = ["(?i)top bar"]
+app = []
+
+# ---------------------------------------------------------------------------
+# Comparison settings
+# ---------------------------------------------------------------------------
+[compare]
+# Instances whose component (or layer) name matches are treated as platform chrome:
+# their texts are ignored for web/app copy comparison (nav differs by design).
+chrome_patterns = ["(?i)side-?nav", "(?i)top-?bar", "(?i)tab-?bar", "(?i)bottom-?nav", "(?i)status-?bar",
+                   "(?i)home-?indicator", "(?i)keyboard", "(?i)navbar", "(?i)header/global", "(?i)footer"]
+# Texts matching these are mock data and are ignored when looking for missing copy.
+ignore_text_patterns = [
+  "^[\\s\\d₱$%.,:;/\\-+()#xX×]+$",
+  "(?i)^(₱|php|\\$)\\s?[\\d,.]+",
+  "(?i)^\\d{1,2}:\\d{2}\\s?(am|pm)?",
+  "(?i)^(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\\s",
+  "(?i)^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s\\d",
+  "(?i)lorem ipsum",
+  "@[a-z0-9.\\-]+\\.[a-z]{2,}",
+  "^#?[A-Z]{2,4}-?\\d{3,}",
+]
+# Component families considered equivalent across platforms (first name is the canonical one).
+component_equivalents = [
+  ["modal", "bottom-sheet", "sheet", "dialog"],
+  ["side-nav", "tab-bar", "bottom-nav"],
+  ["dropdown", "select", "picker"],
+]
+# Variant properties that are expected to differ between web and app.
+ignore_variant_props = ["(?i)size", "(?i)device", "(?i)platform", "(?i)breakpoint", "(?i)viewport", "(?i)state"]
+# Short labels in these component families are checked for consistent treatment across sections.
+consistency_families = "(?i)chip|badge|tag|pill|status|button|btn|cta|tab"
+status_families = "(?i)chip|badge|tag|pill|status"
+interactive_families = "(?i)button|btn|cta|icon-?button|chip|tab|toggle|switch|checkbox|radio|link|input|field"
+deprecated_name_pattern = "(?i)\\b(old|deprecated|legacy|do not use|unused|archive[d]?)\\b"
+min_touch_target_px = 44
+color_distance_threshold = 40
+check_contrast = true
+check_touch_targets = true
+check_tokens = true
+check_layer_names = true
+
+# ---------------------------------------------------------------------------
+# Optional local LLM (Ollama). Everything works without it.
+# ---------------------------------------------------------------------------
+[llm]
+# Judges whether web/app wording means the same thing and rewrites client comments in plain English.
+# Everything is cached in data/cache/llm.json, so a string or thread is only ever sent once.
+enabled = false
+base_url = "http://127.0.0.1:11434"
+# Full path to ollama(.exe), only needed if it is not on PATH and you want the audit to start it.
+ollama_exe = ""
+model = "qwen2.5:3b-instruct"
+timeout_s = 180
+# Stop asking the model after this many minutes in one run; the rest is picked up next run.
+max_minutes_per_run = 6
+max_items_per_run = 400
+copy_batch = 5               # wording pairs per request (smaller = fewer timeouts on slow CPUs)
+num_ctx = 2048               # small context window = less RAM
+num_thread = 0               # 0 = let Ollama decide
+
+[server]
+host = "127.0.0.1"
+port = 8765
+# Run the audit automatically every N minutes while the dashboard server is running (0 = off).
+auto_run_minutes = 0
+
+[storage]
+data_dir = "data"
+keep_snapshots = 10               # ~2 MB each
+keep_reports = 30                 # ~0.3 MB each (gzip); latest.json is kept uncompressed
+
+[rules]
+# Copy rules/design_rules.example.toml to this path and add your own rules.
+file = "rules/design_rules.toml"

@@ -1,0 +1,165 @@
+# WHIPO Design Audit
+
+A local, read-only tool that pulls a Figma design file, compares each web page with its app counterpart (Seeker Web ↔ App Seeker, Provider Web ↔ App Provider), and shows missing screens, copy and component differences, rule violations, client comments and designer changes on a dashboard on your own computer. It only sends GET requests to Figma and never writes to the file. Dashboard tabs, configuration and rule syntax are covered in [docs/guide.md](docs/guide.md).
+
+## Stack
+
+- **Languages:** Python, JavaScript, HTML, CSS
+- **Models:** self-hosted Ollama (qwen2.5:3b-instruct), optional
+- **Websites accessed:** Figma REST API (api.figma.com, read-only: file, nodes, comments, versions)
+- **Tools:** Figma REST API, Ollama HTTP API, local JSON API for the dashboard
+- **AI frameworks:** raw LLM calls to Ollama `/api/chat` with JSON-schema structured output
+
+## Top Dependencies
+
+Standard library only; there is nothing to `pip install`.
+
+- urllib.request (Figma and Ollama HTTP calls)
+- json (Figma payloads, reports, LLM answers)
+- gzip (compressed snapshots and archived reports)
+- tomllib (config and design rules)
+- http.server (local dashboard server and API)
+- threading (background audit runs while serving)
+- difflib (word-level web vs app copy diffs)
+- re (rules, patterns and text normalisation)
+- unittest (end-to-end tests on a synthetic Figma file)
+
+## Project Hierarchy
+
+```
+Whipo-Dashboard-Design-Tracker_LLM-Practice/
+├── .gitignore
+├── .vscode/
+│   └── settings.json
+├── README.md
+├── config.example.toml
+├── run_audit.bat
+├── start_dashboard.bat
+├── dashboard/
+│   ├── app.js
+│   ├── index.html
+│   └── styles.css
+├── docs/
+│   └── guide.md
+├── rules/
+│   └── design_rules.example.toml
+├── tests/
+│   ├── fixtures.py
+│   └── test_audit.py
+└── whipo_audit/
+    ├── __init__.py
+    ├── __main__.py
+    ├── changes.py
+    ├── comments.py
+    ├── config.py
+    ├── extract.py
+    ├── figma_client.py
+    ├── llm.py
+    ├── pairing.py
+    ├── pipeline.py
+    ├── prompts.py
+    ├── report.py
+    ├── server.py
+    ├── store.py
+    ├── util.py
+    └── checks/
+        ├── __init__.py
+        ├── consistency.py
+        ├── pairs.py
+        ├── quality.py
+        └── rules.py
+```
+
+## Modules
+
+| Module | Description | Calls |
+|---|---|---|
+| `whipo_audit/__main__.py` | Command line: `run`, `serve`, `watch`, `baseline` and `check` (config, token, file access, Ollama) | `config.py`, `pipeline.py`, `server.py`, `figma_client.py` |
+| `whipo_audit/config.py` | Loads `config.toml`, the design rules file and `.env` into a `Config` dict with dotted lookups | None |
+| `whipo_audit/figma_client.py` | Read-only Figma REST client (GET only) with rate-limit waits and `RateLimited` / `FigmaError` errors | None |
+| `whipo_audit/pipeline.py` | One audit run: version check, fetch or reuse the snapshot (whole pages or section batches), change tracking, checks, LLM step and report; also `baseline` | `figma_client.py`, `extract.py`, `store.py`, `changes.py`, `checks/`, `comments.py`, `llm.py`, `report.py`, `util.py` |
+| `whipo_audit/extract.py` | Turns raw Figma node JSON into compact pages, sections and frames (texts, instances, colours, sizes) and builds the structure index | `util.py` |
+| `whipo_audit/pairing.py` | Groups web and app sections by topic (many-to-many, with overrides) and pairs frames inside each group | `util.py` |
+| `whipo_audit/checks/__init__.py` | Shared check context (`Ctx`), category labels and `make_finding` | `util.py` |
+| `whipo_audit/checks/pairs.py` | Web ↔ app comparison: coverage, copy, content, placement, components, style, flow order and which side is newer | `checks/__init__.py`, `pairing.py`, `util.py` |
+| `whipo_audit/checks/consistency.py` | The same element built differently across sections of one platform, and old vs updated component versions | `checks/__init__.py`, `util.py` |
+| `whipo_audit/checks/rules.py` | Applies the design rules file: terms, spelling variants, adoption patterns and sentence case | `checks/__init__.py`, `util.py` |
+| `whipo_audit/checks/quality.py` | Polish checks: hard-coded tokens, unstyled text, contrast, touch targets, layer names and frame sizes | `checks/__init__.py`, `util.py` |
+| `whipo_audit/comments.py` | Builds comment threads, their location and who is waiting on whom; `Roster` maps authors to roles and developers | `util.py` |
+| `whipo_audit/changes.py` | Diffs two snapshots per frame, attributes changes to version authors and keeps frame history | `comments.py`, `util.py` |
+| `whipo_audit/llm.py` | Optional Ollama client: rephrases open comment threads and judges whether web/app wording means the same; cached, time-boxed, unloads the model | None |
+| `whipo_audit/report.py` | Assembles the dashboard report: findings, pairs, comments, changes, triage and summary | `checks/__init__.py`, `util.py` |
+| `whipo_audit/store.py` | Local storage in `data/`: gzip snapshots, report archive, run state and triage notes | `util.py` |
+| `whipo_audit/prompts.py` | Builds a ready-to-paste fix prompt for any finding or open comment thread from the report data | `util.py` |
+| `whipo_audit/server.py` | Dashboard server on 127.0.0.1 with the JSON API (`/api/report`, `/api/status`, `/api/runs`, `/api/prompt`, `/api/run`, `/api/triage`) and auto-runs | `config.py`, `pipeline.py`, `prompts.py`, `store.py` |
+| `whipo_audit/util.py` | Shared helpers: text normalisation, name similarity, copy diff kinds, colours, dates and ids | None |
+| `dashboard/` | Plain HTML/CSS/JS dashboard with list and preview panes, side-by-side diffs and triage buttons | `server.py` (HTTP API) |
+| `tests/` | Synthetic Figma payloads (`FakeClient`) and end-to-end tests on the example config and rules | `config.py`, `pipeline.py`, `pairing.py`, `prompts.py`, `util.py` |
+| `run_audit.bat`, `start_dashboard.bat` | Windows shortcuts for one run, or the dashboard with an audit every 30 minutes | `__main__.py` |
+
+## Setup
+
+- **Prerequisites:** Python 3.11+ (for `tomllib`), a Figma personal access token with read access to File content, Comments and Version history; optional: Ollama with `qwen2.5:3b-instruct`
+- **Environment variables:** put these in a `.env` file in the project folder (it is git-ignored)
+  - `FIGMA_TOKEN`: your Figma personal access token
+- **Local files:** `config.toml` (your Figma file key, page ids and team) and `rules/design_rules.toml` (your design rules) are git-ignored; create them from the example files
+- **Install:**
+
+```bash
+git clone https://github.com/yasserbacus/Whipo-Dashboard-Design-Tracker_LLM-Practice.git
+cd Whipo-Dashboard-Design-Tracker_LLM-Practice
+cp config.example.toml config.toml
+cp rules/design_rules.example.toml rules/design_rules.toml
+echo "FIGMA_TOKEN=<your token>" > .env
+# optional local LLM
+ollama pull qwen2.5:3b-instruct
+python -m whipo_audit check
+```
+
+## Project Flow
+
+**To run the project:**
+
+```bash
+python -m whipo_audit run                      # one audit
+python -m whipo_audit serve --open --auto 30   # dashboard at http://127.0.0.1:8765, audit every 30 min
+python -m unittest discover -s tests           # tests
+```
+
+**Sample usage:** one run on the synthetic test file
+
+```
+$ python -m whipo_audit run
+Checking Figma for changes…
+  fetching file structure (depth 3)
+  fetching page Provider - Web (1:1)
+    3 sections, 7 screens (0s)
+  fetching page App – Provider (1:2)
+    2 sections, 3 screens (0s)
+  fetching page Seeker - Web (1:3)
+    1 sections, 1 screens (0s)
+  fetching page App - Seeker (1:4)
+    2 sections, 2 screens (0s)
+  fetching comments and version history
+Comparing web and app…
+Done: 20 open findings (0 new), 5 section pairs, 2 unresolved client threads, 0 design changes waiting for developers.
+```
+
+**The project will run the following steps:**
+
+1. `__main__.main` parses the command and loads settings with `config.load` (`config.toml`, the rules file and `.env`).
+2. `pipeline.run` creates a `FigmaClient` and checks the file version (`_version_info`). If it matches the last run, the saved snapshot is reused from `Store`.
+3. Otherwise `pipeline.fetch_snapshot` gets the file structure, then each audited page in one request or in section batches (`_plan_batches`, `_fetch_by_sections`), and `extract.extract_page` turns the nodes into compact frames.
+4. Comments and version history are fetched; the snapshot is saved, and `changes.diff` and `changes.update_history` record which frames changed and who changed them.
+5. The checks run on a shared `checks.Ctx`: `pairs.run` (which uses `pairing` to match web and app sections and frames), `consistency.run`, `rules.run` and `quality.run`. `comments.build_threads` sorts comment threads by who is waiting.
+6. `Roster.developers_for` tags developers on designer changes, and `report.build` assembles the report, which `Store.save_report` writes to `data/reports/latest.json`.
+7. If Ollama is available, `LocalLLM.rephrase_threads` and `LocalLLM.judge_copy` add plain-English comment summaries and wording verdicts, the report is saved again and the model is unloaded.
+8. `server.serve` shows the report on the dashboard; `prompts.build` creates a fix prompt when an item is opened, and triage buttons save to `Store`.
+
+Should a problem arise along this pipeline, the flow above can help you visualize where it went wrong.
+
+## License
+
+---
+
+Created by Joshua Yasser Bacus
