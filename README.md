@@ -28,7 +28,7 @@ Standard library only; there is nothing to `pip install`.
 ## Project Hierarchy
 
 ```
-Whipo-Dashboard-Design-Tracker_LLM-Practice/
+Whipo-Dashboard-Design-Tracker_with_Ollama_Qwen/
 ├── .dockerignore
 ├── .github/
 │   └── workflows/
@@ -104,7 +104,7 @@ Whipo-Dashboard-Design-Tracker_LLM-Practice/
 | `tests/` | Synthetic Figma payloads (`FakeClient`), end-to-end tests on the example config and rules, and server tests for login, health check and host checks | `config.py`, `pipeline.py`, `pairing.py`, `prompts.py`, `server.py`, `store.py`, `util.py` |
 | `run_audit.bat`, `start_dashboard.bat` | Windows shortcuts for one run, or the dashboard with an audit every 30 minutes | `__main__.py` |
 | `Dockerfile` | Python 3.12 slim image with only `whipo_audit/` and `dashboard/`, non-root user, `/healthz` health check; starts `serve --host 0.0.0.0 --auto 30` | `__main__.py` |
-| `.github/workflows/deploy.yml` | On push to `main`: runs the tests, builds the image, pushes it to ECR and restarts the container on EC2 with the server's `.env`, `config.toml`, rules and `data/` | `Dockerfile`, `tests/` |
+| `.github/workflows/deploy.yml` | On push to `main`: runs the tests, builds the image, pushes it to ECR, writes `.env`, `config.toml` and the rules to the server from GitHub secrets and restarts the container on EC2, keeping `data/` | `Dockerfile`, `tests/` |
 
 ## Setup
 
@@ -116,8 +116,8 @@ Whipo-Dashboard-Design-Tracker_LLM-Practice/
 - **Install:**
 
 ```bash
-git clone https://github.com/yasserbacus/Whipo-Dashboard-Design-Tracker_LLM-Practice.git
-cd Whipo-Dashboard-Design-Tracker_LLM-Practice
+git clone https://github.com/yasserbacus/Whipo-Dashboard-Design-Tracker_with_Ollama_Qwen.git
+cd Whipo-Dashboard-Design-Tracker_with_Ollama_Qwen
 cp config.example.toml config.toml
 cp rules/design_rules.example.toml rules/design_rules.toml
 echo "FIGMA_TOKEN=<your token>" > .env

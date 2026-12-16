@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+# The official python image via AWS's public mirror: Docker Hub throttles shared CI runner addresses.
+FROM public.ecr.aws/docker/library/python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

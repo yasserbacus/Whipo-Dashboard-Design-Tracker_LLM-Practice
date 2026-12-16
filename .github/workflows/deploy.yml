@@ -64,20 +64,21 @@ jobs:
             APP_DIR="$HOME/${{ env.APP_NAME }}"
             IMAGE="${{ env.REGISTRY }}/${{ env.APP_NAME }}:${{ github.sha }}"
             mkdir -p "$APP_DIR/${{ env.DATA_FOLDER }}"
-            # config.toml and the design rules are git-ignored, so they live on the server next to .env.
-            MISSING_FILES=""
-            MISSING_SETTINGS=""
-            for f in .env config.toml design_rules.toml; do
-              [ -f "$APP_DIR/$f" ] || MISSING_FILES="$MISSING_FILES $f"
+            # .env, config.toml and the design rules are git-ignored: they come from encrypted
+            # GitHub secrets (base64) and are rewritten on every deploy.
+            umask 077
+            printf '%s' "${{ secrets.WHIPO_ENV_B64 }}" | base64 -d > "$APP_DIR/.env"
+            printf '%s' "${{ secrets.WHIPO_CONFIG_B64 }}" | base64 -d > "$APP_DIR/config.toml"
+            printf '%s' "${{ secrets.WHIPO_RULES_B64 }}" | base64 -d > "$APP_DIR/design_rules.toml"
+            chmod 644 "$APP_DIR/config.toml" "$APP_DIR/design_rules.toml"
+            MISSING=""
+            [ -s "$APP_DIR/config.toml" ] || MISSING="$MISSING WHIPO_CONFIG_B64"
+            [ -s "$APP_DIR/design_rules.toml" ] || MISSING="$MISSING WHIPO_RULES_B64"
+            for key in FIGMA_TOKEN DASHBOARD_PASSWORD; do
+              grep -q "^$key=." "$APP_DIR/.env" || MISSING="$MISSING WHIPO_ENV_B64($key)"
             done
-            if [ -f "$APP_DIR/.env" ]; then
-              for key in FIGMA_TOKEN DASHBOARD_PASSWORD; do
-                grep -q "^$key=." "$APP_DIR/.env" || MISSING_SETTINGS="$MISSING_SETTINGS $key"
-              done
-            fi
-            if [ -n "$MISSING_FILES$MISSING_SETTINGS" ]; then
-              [ -z "$MISSING_FILES" ] || echo "Missing files in ~/${{ env.APP_NAME }}:$MISSING_FILES"
-              [ -z "$MISSING_SETTINGS" ] || echo "Missing settings in .env:$MISSING_SETTINGS"
+            if [ -n "$MISSING" ]; then
+              echo "Missing or incomplete GitHub secrets:$MISSING"
               echo "Add them, then run this again."
               exit 1
             fi

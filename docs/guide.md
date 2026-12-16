@@ -161,26 +161,24 @@ Disk: each snapshot is about 2 MB, each archived report about 0.25 MB gzip, and 
 - Security group: port 22 from your own IP only (the workflow opens it for its runner and closes it again), 80 and 443 only once Caddy is set up, and never 8765 or 11434.
 - An AWS budget alert, and a downtime alert on `https://<your domain>/healthz`.
 
-### Once, on the server
+### Private files (GitHub secrets)
 
-The workflow mounts these files from `~/whipo-audit/`. If any is missing, the deploy stops and lists what to add.
+`.env`, `config.toml` and the design rules are not in the repo. The workflow writes them to `~/whipo-audit/` on the server on every deploy, from three encrypted repository secrets holding each file base64-encoded. `data/` (snapshots, reports, triage notes) stays on the server between deploys.
 
-```
-~/whipo-audit/
-├── .env                FIGMA_TOKEN=<token> and DASHBOARD_PASSWORD=<password>, one per line
-├── config.toml         your config.toml with [llm] enabled = false
-├── design_rules.toml   your rules/design_rules.toml
-└── data/               created by the first deploy; snapshots, reports and triage notes
-```
+| Secret | Contents |
+|---|---|
+| `WHIPO_ENV_B64` | the server `.env`: `FIGMA_TOKEN=<token>` and `DASHBOARD_PASSWORD=<password>`, one per line, no quotes |
+| `WHIPO_CONFIG_B64` | your `config.toml` with `[llm] enabled = false` (the server has no Ollama) |
+| `WHIPO_RULES_B64` | your `rules/design_rules.toml` |
+
+To change one, encode the file and set the secret again, then re-run the deploy:
 
 ```bash
-scp config.toml <user>@<server>:~/whipo-audit/config.toml
-scp rules/design_rules.toml <user>@<server>:~/whipo-audit/design_rules.toml
-ssh <user>@<server> 'nano ~/whipo-audit/.env && chmod 600 ~/whipo-audit/.env'
-python -c "import secrets; print(secrets.token_urlsafe(24))"   # a strong DASHBOARD_PASSWORD
+python -c "import base64,sys; print(base64.b64encode(open(sys.argv[1],'rb').read()).decode())" rules/design_rules.toml \
+  | gh secret set WHIPO_RULES_B64 -R <owner>/<repo>
 ```
 
-Docker reads `.env` literally, so write `KEY=value` with no quotes and no spaces around `=`. The server has no Ollama, so keep `[llm] enabled = false` there.
+If a secret is missing or `.env` lacks a setting, the deploy stops and names it.
 
 ### Open the dashboard
 
