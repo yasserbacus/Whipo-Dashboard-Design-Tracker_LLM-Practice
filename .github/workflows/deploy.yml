@@ -45,8 +45,13 @@ jobs:
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
 
+      # A re-run pushes the same commit tag again; with immutable tags that image is already in ECR.
       - name: Push Docker Image to ECR
-        run: docker push --all-tags "$REGISTRY/$APP_NAME"
+        run: |
+          status=0
+          docker push "$REGISTRY/$APP_NAME:${{ github.sha }}" > push.log 2>&1 || status=$?
+          cat push.log
+          [ "$status" -eq 0 ] || grep -q "tag is immutable" push.log
 
       - name: Allow SSH from this runner
         run: |
