@@ -1,6 +1,6 @@
 # WHIPO Design Audit
 
-A local, read-only tool that pulls a Figma design file, compares each web page with its app counterpart (Seeker Web ↔ App Seeker, Provider Web ↔ App Provider), and shows missing screens, copy and component differences, rule violations, client comments and designer changes on a dashboard on your own computer. It only sends GET requests to Figma and never writes to the file. Dashboard tabs, configuration and rule syntax are covered in [docs/guide.md](docs/guide.md).
+A local, read-only tool that pulls a Figma design file, compares each web page with its app counterpart (Seeker Web ↔ App Seeker, Provider Web ↔ App Provider), and shows missing screens, copy and component differences, rule violations, client comments and designer changes on a dashboard on your own computer or a password-protected AWS server. It only sends GET requests to Figma and never writes to the file. Dashboard tabs, configuration, rules and deployment are covered in [docs/guide.md](docs/guide.md).
 
 ## Stack
 
@@ -9,6 +9,7 @@ A local, read-only tool that pulls a Figma design file, compares each web page w
 - **Websites accessed:** Figma REST API (api.figma.com, read-only: file, nodes, comments, versions)
 - **Tools:** Figma REST API, Ollama HTTP API, local JSON API for the dashboard
 - **AI frameworks:** raw LLM calls to Ollama `/api/chat` with JSON-schema structured output
+- **Virtual environment:** none needed locally (standard library only); Docker for deployment (AWS ECR + EC2 via GitHub Actions)
 
 ## Top Dependencies
 
@@ -18,20 +19,25 @@ Standard library only; there is nothing to `pip install`.
 - json (Figma payloads, reports, LLM answers)
 - gzip (compressed snapshots and archived reports)
 - tomllib (config and design rules)
-- http.server (local dashboard server and API)
+- http.server (dashboard server, API and password login)
 - threading (background audit runs while serving)
 - difflib (word-level web vs app copy diffs)
 - re (rules, patterns and text normalisation)
-- unittest (end-to-end tests on a synthetic Figma file)
+- unittest (end-to-end and server tests on a synthetic Figma file)
 
 ## Project Hierarchy
 
 ```
 Whipo-Dashboard-Design-Tracker_LLM-Practice/
+├── .dockerignore
+├── .github/
+│   └── workflows/
+│       └── deploy.yml
 ├── .gitignore
 ├── .vscode/
 │   └── settings.json
 ├── README.md
+├── Dockerfile
 ├── config.example.toml
 ├── run_audit.bat
 ├── start_dashboard.bat
@@ -45,7 +51,8 @@ Whipo-Dashboard-Design-Tracker_LLM-Practice/
 │   └── design_rules.example.toml
 ├── tests/
 │   ├── fixtures.py
-│   └── test_audit.py
+│   ├── test_audit.py
+│   └── test_server.py
 └── whipo_audit/
     ├── __init__.py
     ├── __main__.py
@@ -74,7 +81,7 @@ Whipo-Dashboard-Design-Tracker_LLM-Practice/
 
 | Module | Description | Calls |
 |---|---|---|
-| `whipo_audit/__main__.py` | Command line: `run`, `serve`, `watch`, `baseline` and `check` (config, token, file access, Ollama) | `config.py`, `pipeline.py`, `server.py`, `figma_client.py` |
+| `whipo_audit/__main__.py` | Command line: `run`, `serve` (`--host` to listen beyond this computer), `watch`, `baseline` and `check` (config, token, file access, Ollama) | `config.py`, `pipeline.py`, `server.py`, `figma_client.py` |
 | `whipo_audit/config.py` | Loads `config.toml`, the design rules file and `.env` into a `Config` dict with dotted lookups | None |
 | `whipo_audit/figma_client.py` | Read-only Figma REST client (GET only) with rate-limit waits and `RateLimited` / `FigmaError` errors | None |
 | `whipo_audit/pipeline.py` | One audit run: version check, fetch or reuse the snapshot (whole pages or section batches), change tracking, checks, LLM step and report; also `baseline` | `figma_client.py`, `extract.py`, `store.py`, `changes.py`, `checks/`, `comments.py`, `llm.py`, `report.py`, `util.py` |
@@ -91,17 +98,20 @@ Whipo-Dashboard-Design-Tracker_LLM-Practice/
 | `whipo_audit/report.py` | Assembles the dashboard report: findings, pairs, comments, changes, triage and summary | `checks/__init__.py`, `util.py` |
 | `whipo_audit/store.py` | Local storage in `data/`: gzip snapshots, report archive, run state and triage notes | `util.py` |
 | `whipo_audit/prompts.py` | Builds a ready-to-paste fix prompt for any finding or open comment thread from the report data | `util.py` |
-| `whipo_audit/server.py` | Dashboard server on 127.0.0.1 with the JSON API (`/api/report`, `/api/status`, `/api/runs`, `/api/prompt`, `/api/run`, `/api/triage`) and auto-runs | `config.py`, `pipeline.py`, `prompts.py`, `store.py` |
+| `whipo_audit/server.py` | Dashboard server with the JSON API (`/api/report`, `/api/status`, `/api/runs`, `/api/prompt`, `/api/run`, `/api/triage`), `/healthz`, auto-runs, and a password login with lockout once `DASHBOARD_PASSWORD` is set (required to listen beyond 127.0.0.1) | `config.py`, `pipeline.py`, `prompts.py`, `store.py` |
 | `whipo_audit/util.py` | Shared helpers: text normalisation, name similarity, copy diff kinds, colours, dates and ids | None |
 | `dashboard/` | Plain HTML/CSS/JS dashboard with list and preview panes, side-by-side diffs and triage buttons | `server.py` (HTTP API) |
-| `tests/` | Synthetic Figma payloads (`FakeClient`) and end-to-end tests on the example config and rules | `config.py`, `pipeline.py`, `pairing.py`, `prompts.py`, `util.py` |
+| `tests/` | Synthetic Figma payloads (`FakeClient`), end-to-end tests on the example config and rules, and server tests for login, health check and host checks | `config.py`, `pipeline.py`, `pairing.py`, `prompts.py`, `server.py`, `store.py`, `util.py` |
 | `run_audit.bat`, `start_dashboard.bat` | Windows shortcuts for one run, or the dashboard with an audit every 30 minutes | `__main__.py` |
+| `Dockerfile` | Python 3.12 slim image with only `whipo_audit/` and `dashboard/`, non-root user, `/healthz` health check; starts `serve --host 0.0.0.0 --auto 30` | `__main__.py` |
+| `.github/workflows/deploy.yml` | On push to `main`: runs the tests, builds the image, pushes it to ECR and restarts the container on EC2 with the server's `.env`, `config.toml`, rules and `data/` | `Dockerfile`, `tests/` |
 
 ## Setup
 
 - **Prerequisites:** Python 3.11+ (for `tomllib`), a Figma personal access token with read access to File content, Comments and Version history; optional: Ollama with `qwen2.5:3b-instruct`
 - **Environment variables:** put these in a `.env` file in the project folder (it is git-ignored)
   - `FIGMA_TOKEN`: your Figma personal access token
+  - `DASHBOARD_PASSWORD`: optional locally; required on a server. Turns on the dashboard login and allows `--host` beyond 127.0.0.1
 - **Local files:** `config.toml` (your Figma file key, page ids and team) and `rules/design_rules.toml` (your design rules) are git-ignored; create them from the example files
 - **Install:**
 
@@ -124,6 +134,7 @@ python -m whipo_audit check
 python -m whipo_audit run                      # one audit
 python -m whipo_audit serve --open --auto 30   # dashboard at http://127.0.0.1:8765, audit every 30 min
 python -m unittest discover -s tests           # tests
+git push origin main                           # deploy to AWS (see docs/guide.md, "Deploying to AWS")
 ```
 
 **Sample usage:** one run on the synthetic test file
@@ -154,7 +165,7 @@ Done: 20 open findings (0 new), 5 section pairs, 2 unresolved client threads, 0 
 5. The checks run on a shared `checks.Ctx`: `pairs.run` (which uses `pairing` to match web and app sections and frames), `consistency.run`, `rules.run` and `quality.run`. `comments.build_threads` sorts comment threads by who is waiting.
 6. `Roster.developers_for` tags developers on designer changes, and `report.build` assembles the report, which `Store.save_report` writes to `data/reports/latest.json`.
 7. If Ollama is available, `LocalLLM.rephrase_threads` and `LocalLLM.judge_copy` add plain-English comment summaries and wording verdicts, the report is saved again and the model is unloaded.
-8. `server.serve` shows the report on the dashboard; `prompts.build` creates a fix prompt when an item is opened, and triage buttons save to `Store`.
+8. `server.serve` shows the report on the dashboard, behind the password login when `DASHBOARD_PASSWORD` is set; `prompts.build` creates a fix prompt when an item is opened, and triage buttons save to `Store`.
 
 Should a problem arise along this pipeline, the flow above can help you visualize where it went wrong.
 

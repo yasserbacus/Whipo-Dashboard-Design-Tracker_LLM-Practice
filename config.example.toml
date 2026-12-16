@@ -190,6 +190,8 @@ num_thread = 0               # 0 = let Ollama decide
 [server]
 host = "127.0.0.1"
 port = 8765
+# Domains the dashboard answers to besides localhost, e.g. ["audit.example.com"] behind Caddy on a server.
+allowed_hosts = []
 # Run the audit automatically every N minutes while the dashboard server is running (0 = off).
 auto_run_minutes = 0
 

@@ -2,6 +2,7 @@
 
   python -m whipo_audit run [--offline] [--force]    one audit run (updates the dashboard data)
   python -m whipo_audit serve [--open] [--auto 30]   dashboard at http://127.0.0.1:8765
+                    [--host 0.0.0.0]               listen beyond this computer (needs DASHBOARD_PASSWORD)
   python -m whipo_audit watch --every 30             run repeatedly in this terminal
   python -m whipo_audit baseline --days 14           record how the file looked N days ago
   python -m whipo_audit check                        verify config, token and Ollama
@@ -52,6 +53,7 @@ def main(argv=None) -> int:
     r.add_argument("--offline", action="store_true", help="no network: re-analyse the last saved snapshot")
     r.add_argument("--force", action="store_true", help="refetch even if the file has not changed")
     s = sub.add_parser("serve", help="start the local dashboard")
+    s.add_argument("--host", help="address to listen on; anything but 127.0.0.1 needs DASHBOARD_PASSWORD in .env")
     s.add_argument("--port", type=int)
     s.add_argument("--open", action="store_true", help="open the browser")
     s.add_argument("--auto", type=int, help="run the audit every N minutes while serving")
@@ -70,7 +72,7 @@ def main(argv=None) -> int:
         return 0 if rep.get("summary") else 1
     if a.cmd == "serve":
         from .server import serve
-        serve(cfg, port=a.port, open_browser=a.open, auto_minutes=a.auto)
+        serve(cfg, host=a.host, port=a.port, open_browser=a.open, auto_minutes=a.auto)
         return 0
     if a.cmd == "watch":
         while True:

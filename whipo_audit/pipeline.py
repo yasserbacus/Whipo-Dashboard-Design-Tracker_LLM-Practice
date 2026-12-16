@@ -136,6 +136,9 @@ def run(cfg, *, offline: bool = False, force: bool = False, log=print) -> dict:
     started = now_iso()
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     warnings, mode, fetched = [], "offline" if offline else "live", False
+    if not cfg.get("_rules"):
+        warnings.append(f"No design rules loaded: add {cfg.get_path('rules.file', 'rules/design_rules.toml')} "
+                        "(copy rules/design_rules.example.toml). Rule checks are skipped.")
     snapshot = comments = versions = None
     api_calls = 0
     prev_name = state.get("last_snapshot")

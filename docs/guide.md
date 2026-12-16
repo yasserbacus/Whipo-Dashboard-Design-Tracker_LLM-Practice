@@ -36,6 +36,7 @@ python -m whipo_audit run              # one audit (skips the heavy fetch if the
 python -m whipo_audit run --force      # refetch even if the file hasn't changed
 python -m whipo_audit run --offline    # no network: re-analyse the last saved snapshot (after editing rules)
 python -m whipo_audit serve --open --auto 30   # dashboard plus an audit every 30 minutes
+python -m whipo_audit serve --host 0.0.0.0     # listen beyond this computer (needs DASHBOARD_PASSWORD in .env)
 python -m whipo_audit watch --every 30         # audits in this terminal, no dashboard
 python -m whipo_audit baseline --days 14       # record how the file looked 14 days ago
 python -m whipo_audit check                    # verify config, token, file access and Ollama
@@ -146,3 +147,63 @@ Measured on an 8 GB RAM, 4-thread laptop with a large design file:
 | Local LLM step, when there is something new to ask | up to `max_minutes_per_run` (about 11 s per thread or batch) | about +1.5 GB while the model is loaded, freed at the end |
 
 Disk: each snapshot is about 2 MB, each archived report about 0.25 MB gzip, and `latest.json` about 2.5 MB, so `data/` stays around 30 MB. Change `keep_snapshots` / `keep_reports` under `[storage]`, or `max_nodes_per_request` under `[figma]` (lower = less RAM, more requests). `data/` is safe to delete to start over.
+
+## Deploying to AWS
+
+`.github/workflows/deploy.yml` runs on every push to `main`: it runs the tests, builds the Docker image, pushes it to Amazon ECR, restarts the container on an EC2 server and checks `/healthz`. Pushing to `main` is a deployment.
+
+### Once, in AWS
+
+- An ECR repository named `whipo-audit`, in the region of your `AWS_REGION` secret.
+- An x86 EC2 instance with at least 2 GB RAM (for example t3.small) and 2 GB of swap, with Docker and the AWS CLI installed. The image is built for x86, so Graviton (t4g) instances won't run it. A full fetch can use about 1.4 GB.
+- The instance has an IAM role with read access to ECR (`AmazonEC2ContainerRegistryReadOnly`). No AWS keys are stored on the server.
+- The GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` belong to an IAM user that can only push to this ECR repository and change this security group.
+- Security group: port 22 from your own IP only (the workflow opens it for its runner and closes it again), 80 and 443 only once Caddy is set up, and never 8765 or 11434.
+- An AWS budget alert, and a downtime alert on `https://<your domain>/healthz`.
+
+### Once, on the server
+
+The workflow mounts these files from `~/whipo-audit/`. If any is missing, the deploy stops and lists what to add.
+
+```
+~/whipo-audit/
+├── .env                FIGMA_TOKEN=<token> and DASHBOARD_PASSWORD=<password>, one per line
+├── config.toml         your config.toml with [llm] enabled = false
+├── design_rules.toml   your rules/design_rules.toml
+└── data/               created by the first deploy; snapshots, reports and triage notes
+```
+
+```bash
+scp config.toml <user>@<server>:~/whipo-audit/config.toml
+scp rules/design_rules.toml <user>@<server>:~/whipo-audit/design_rules.toml
+ssh <user>@<server> 'nano ~/whipo-audit/.env && chmod 600 ~/whipo-audit/.env'
+python -c "import secrets; print(secrets.token_urlsafe(24))"   # a strong DASHBOARD_PASSWORD
+```
+
+Docker reads `.env` literally, so write `KEY=value` with no quotes and no spaces around `=`. The server has no Ollama, so keep `[llm] enabled = false` there.
+
+### Open the dashboard
+
+The container only listens on the server's 127.0.0.1:8765. Until HTTPS is set up, open it through an SSH tunnel:
+
+```bash
+ssh -L 8765:127.0.0.1:8765 <user>@<server>
+```
+
+Then go to http://127.0.0.1:8765 and log in with any username and `DASHBOARD_PASSWORD`. Ten wrong passwords from one address lock that address out for 15 minutes.
+
+To share it, point a domain at the server, open ports 80 and 443, install Caddy on the server and put this in `/etc/caddy/Caddyfile`:
+
+```
+<your domain> {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Run `sudo systemctl reload caddy` (Caddy gets the HTTPS certificate by itself), add the domain to `allowed_hosts` under `[server]` in the server's `config.toml`, and run `docker restart whipo-audit`. Don't share a plain `http://` link: the password would travel unencrypted.
+
+### Rollback and backups
+
+- Each deploy is tagged with its commit. To roll back, run the workflow's `docker run` command on the server with an older commit's tag (`aws ecr list-images --repository-name whipo-audit` lists them).
+- `data/` holds triage notes and change history that can't be rebuilt from Figma. Back it up with weekly EBS snapshots (Data Lifecycle Manager) or `aws s3 sync ~/whipo-audit/data s3://<private bucket>/whipo-audit/`, and try a restore once.
+- Actions logs on a public repo are public. Don't add steps that print the app's logs, `.env` or `config.toml`.

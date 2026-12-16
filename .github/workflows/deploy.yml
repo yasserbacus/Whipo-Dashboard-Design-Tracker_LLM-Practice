@@ -1,0 +1,98 @@
+name: Build, Test, and Deploy to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency: deploy
+
+env:
+  APP_NAME: whipo-audit
+  APP_PORT: "8765"
+  # Loopback only: Caddy on the server adds HTTPS in front of it (see docs/guide.md). Until then, use an SSH tunnel.
+  HOST_PORT: "127.0.0.1:8765"
+  HEALTH_PATH: /healthz
+  DATA_FOLDER: data
+  REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com
+
+jobs:
+  build_test_deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # Standard library only: no requirements.txt to install.
+      - name: Run Tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build Docker Image
+        run: docker build -t "$REGISTRY/$APP_NAME:${{ github.sha }}" -t "$REGISTRY/$APP_NAME:latest" .
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push Docker Image to ECR
+        run: docker push --all-tags "$REGISTRY/$APP_NAME"
+
+      - name: Allow SSH from this runner
+        run: |
+          RUNNER_IP=$(curl -fsS https://checkip.amazonaws.com)
+          aws ec2 authorize-security-group-ingress --group-id "${{ secrets.EC2_SECURITY_GROUP_ID }}" --protocol tcp --port 22 --cidr "$RUNNER_IP/32" > /dev/null
+          echo "RUNNER_IP=$RUNNER_IP" >> "$GITHUB_ENV"
+
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            APP_DIR="$HOME/${{ env.APP_NAME }}"
+            IMAGE="${{ env.REGISTRY }}/${{ env.APP_NAME }}:${{ github.sha }}"
+            mkdir -p "$APP_DIR/${{ env.DATA_FOLDER }}"
+            # config.toml and the design rules are git-ignored, so they live on the server next to .env.
+            MISSING_FILES=""
+            MISSING_SETTINGS=""
+            for f in .env config.toml design_rules.toml; do
+              [ -f "$APP_DIR/$f" ] || MISSING_FILES="$MISSING_FILES $f"
+            done
+            if [ -f "$APP_DIR/.env" ]; then
+              for key in FIGMA_TOKEN DASHBOARD_PASSWORD; do
+                grep -q "^$key=." "$APP_DIR/.env" || MISSING_SETTINGS="$MISSING_SETTINGS $key"
+              done
+            fi
+            if [ -n "$MISSING_FILES$MISSING_SETTINGS" ]; then
+              [ -z "$MISSING_FILES" ] || echo "Missing files in ~/${{ env.APP_NAME }}:$MISSING_FILES"
+              [ -z "$MISSING_SETTINGS" ] || echo "Missing settings in .env:$MISSING_SETTINGS"
+              echo "Add them, then run this again."
+              exit 1
+            fi
+            aws ecr get-login-password --region ${{ secrets.AWS_REGION }} | docker login --username AWS --password-stdin ${{ env.REGISTRY }}
+            docker pull "$IMAGE"
+            docker stop ${{ env.APP_NAME }} || true
+            docker rm ${{ env.APP_NAME }} || true
+            docker run -d -p ${{ env.HOST_PORT }}:${{ env.APP_PORT }} --name ${{ env.APP_NAME }} --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --env-file "$APP_DIR/.env" \
+              -v "$APP_DIR/${{ env.DATA_FOLDER }}:/app/${{ env.DATA_FOLDER }}" \
+              -v "$APP_DIR/config.toml:/app/config.toml:ro" \
+              -v "$APP_DIR/design_rules.toml:/app/rules/design_rules.toml:ro" \
+              "$IMAGE"
+            curl -fsS -o /dev/null --retry 20 --retry-delay 3 --retry-all-errors "http://localhost:$(docker port ${{ env.APP_NAME }} ${{ env.APP_PORT }} | head -1 | sed 's/.*://')${{ env.HEALTH_PATH }}"
+            docker image prune -af --filter "until=168h"
+
+      - name: Remove SSH access for this runner
+        if: always() && env.RUNNER_IP != ''
+        run: aws ec2 revoke-security-group-ingress --group-id "${{ secrets.EC2_SECURITY_GROUP_ID }}" --protocol tcp --port 22 --cidr "$RUNNER_IP/32" > /dev/null

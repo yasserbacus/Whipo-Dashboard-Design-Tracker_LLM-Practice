@@ -1,5 +1,9 @@
-"""Local dashboard server (127.0.0.1 only) + small JSON API.
+"""Dashboard server + small JSON API.
 
+Local-only by default. Listening on another address (e.g. 0.0.0.0 in a container) needs
+DASHBOARD_PASSWORD in .env; every request then needs that password (HTTP basic auth).
+
+GET  /healthz          "ok", no login (for Docker and deploy health checks)
 GET  /                 dashboard
 GET  /api/report       latest report
 GET  /api/status       is a run in progress, last error, recent log lines
@@ -11,11 +15,15 @@ POST /api/triage       mark an item         {"id": "...", "status": "reviewed|ig
 """
 from __future__ import annotations
 
+import base64
 import collections
 import datetime as dt
+import hmac
 import json
 import mimetypes
+import os
 import threading
+import time
 import traceback
 import urllib.parse
 import webbrowser
@@ -27,6 +35,9 @@ from .store import Store
 
 DASH = ROOT / "dashboard"
 TRIAGE_STATUSES = {"open", "reviewed", "ignored", "fixed", "intended", "acknowledged", "done"}
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+MAX_FAILED_LOGINS = 10
+LOCKOUT_S = 15 * 60
 
 
 class Runner:
@@ -77,6 +88,10 @@ class Runner:
 
 def make_handler(cfg, runner: Runner, store: Store, port: int):
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    allowed_hosts |= {h.lower() for h in cfg.get_path("server.allowed_hosts", [])}
+    password = os.environ.get("DASHBOARD_PASSWORD", "").encode("utf-8")
+    failed_logins: dict[str, list[float]] = {}
+    failed_lock = threading.Lock()
 
     class H(BaseHTTPRequestHandler):
         server_version = "WhipoAudit/1.0"
@@ -84,8 +99,10 @@ def make_handler(cfg, runner: Runner, store: Store, port: int):
         def log_message(self, fmt, *args):
             pass
 
-        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8", headers=None):
             self.send_response(code)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -97,12 +114,55 @@ def make_handler(cfg, runner: Runner, store: Store, port: int):
             self._send(code, json.dumps(data, ensure_ascii=False, default=str).encode("utf-8"))
 
         def _host_ok(self) -> bool:
-            return self.headers.get("Host", "") in allowed_hosts
+            return self.headers.get("Host", "").lower() in allowed_hosts
+
+        def _client(self) -> str:
+            # Behind Caddy every request comes from the proxy, which adds the real client as the last entry.
+            forwarded = self.headers.get("X-Forwarded-For", "")
+            return forwarded.split(",")[-1].strip() or self.client_address[0]
+
+        def _login_status(self) -> int:
+            """200 when allowed, 401 to ask for the password, 429 while this client is locked out."""
+            if not password:
+                return 200
+            client, now = self._client(), time.time()
+            with failed_lock:
+                recent = [t for t in failed_logins.get(client, []) if now - t < LOCKOUT_S]
+            if len(recent) >= MAX_FAILED_LOGINS:
+                return 429
+            header = self.headers.get("Authorization", "")
+            given = b""
+            if header.startswith("Basic "):
+                try:
+                    given = base64.b64decode(header[6:], validate=True).partition(b":")[2]
+                except ValueError:
+                    pass
+            with failed_lock:
+                if hmac.compare_digest(given, password):
+                    failed_logins.pop(client, None)
+                    return 200
+                if header:                    # the browser's first request carries no password: not a failure
+                    failed_logins[client] = recent + [now]
+            return 401
+
+        def _allowed(self) -> bool:
+            if not self._host_ok():
+                self._send(403, b"forbidden", "text/plain")
+                return False
+            status = self._login_status()
+            if status == 429:
+                self._send(429, b"too many failed logins, try again in 15 minutes", "text/plain")
+            elif status == 401:
+                self._send(401, b"login required", "text/plain",
+                           {"WWW-Authenticate": 'Basic realm="WHIPO design audit", charset="UTF-8"'})
+            return status == 200
 
         def do_GET(self):
-            if not self._host_ok():
-                return self._send(403, b"forbidden", "text/plain")
             path = self.path.split("?", 1)[0]
+            if path == "/healthz":
+                return self._send(200, b"ok", "text/plain")
+            if not self._allowed():
+                return
             if path == "/api/prompt":
                 qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
                 item = (qs.get("id") or [""])[0][:64]
@@ -132,12 +192,20 @@ def make_handler(cfg, runner: Runner, store: Store, port: int):
             return self._send(200, f.read_bytes(), ctype)
 
         def do_POST(self):
-            if not self._host_ok() or self.headers.get("X-Whipo-Dashboard") != "1":
+            # Read the body before any answer: closing with unread data makes Windows reset the connection.
+            try:
+                raw = self.rfile.read(min(max(int(self.headers.get("Content-Length", "0") or 0), 0), 100_000))
+            except ValueError:
+                raw = None
+            if not self._allowed():
+                return
+            if self.headers.get("X-Whipo-Dashboard") != "1":
                 return self._send(403, b"forbidden", "text/plain")
             try:
-                n = int(self.headers.get("Content-Length", "0") or 0)
-                body = json.loads(self.rfile.read(min(n, 100_000)) or b"{}")
-            except (ValueError, json.JSONDecodeError):
+                body = json.loads(raw or b"{}") if raw is not None else None
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
                 return self._json(400, {"error": "bad json"})
             path = self.path.split("?", 1)[0]
             if path == "/api/run":
@@ -156,11 +224,12 @@ def make_handler(cfg, runner: Runner, store: Store, port: int):
     return H
 
 
-def serve(cfg, port: int | None = None, open_browser: bool = False, auto_minutes: int | None = None):
-    host = cfg.get_path("server.host", "127.0.0.1")
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"Refusing to bind to {host}: the dashboard is local-only. Using 127.0.0.1.")
-        host = "127.0.0.1"
+def serve(cfg, host: str | None = None, port: int | None = None, open_browser: bool = False,
+          auto_minutes: int | None = None):
+    host = host or cfg.get_path("server.host", "127.0.0.1")
+    if host not in LOOPBACK_HOSTS and not os.environ.get("DASHBOARD_PASSWORD"):
+        raise SystemExit(f"Missing settings in .env\n  - DASHBOARD_PASSWORD (required to listen on {host})\n"
+                         "Add it, then start the dashboard again.")
     port = port or cfg.get_path("server.port", 8765)
     store = Store(cfg.data_dir)
     runner = Runner(cfg)

@@ -1,0 +1,12 @@
+.git
+.github
+.vscode
+.env
+config.toml
+rules/design_rules.toml
+data/
+docs/
+tests/
+**/__pycache__
+*.pyc
+*.bat

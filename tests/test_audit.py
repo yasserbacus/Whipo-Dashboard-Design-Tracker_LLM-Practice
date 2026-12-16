@@ -161,6 +161,13 @@ class EndToEnd(unittest.TestCase):
         fp = next(p for p in pay["frame_pairs"] if p["app"]["id"] == "11:1")
         self.assertEqual(fp["latest"], "app")
 
+    def test_missing_rules_file_is_reported_not_silent(self):
+        self.cfg["_rules"] = {}
+        rep = pipeline.run(self.cfg, log=lambda *_: None)
+        self.assertTrue(any("No design rules loaded" in w for w in rep["run"]["warnings"]), rep["run"]["warnings"])
+        self.assertFalse([f for f in rep["findings"] if f["category"] == "rule"])
+        self.assertTrue(rep["findings"])                        # the other checks still run
+
     def test_offline_rerun_uses_snapshot(self):
         pipeline.run(self.cfg, log=lambda *_: None)
         rep = pipeline.run(self.cfg, offline=True, log=lambda *_: None)
