@@ -73,9 +73,16 @@ jobs:
             # .env, config.toml and the design rules are git-ignored: they come from encrypted
             # GitHub secrets (base64) and are rewritten on every deploy.
             umask 077
-            printf '%s' "${{ secrets.WHIPO_ENV_B64 }}" | base64 -d > "$APP_DIR/.env"
-            printf '%s' "${{ secrets.WHIPO_CONFIG_B64 }}" | base64 -d > "$APP_DIR/config.toml"
-            printf '%s' "${{ secrets.WHIPO_RULES_B64 }}" | base64 -d > "$APP_DIR/design_rules.toml"
+            write_secret() {
+              # Spaces and line breaks picked up while pasting a secret are not part of base64.
+              if ! printf '%s' "$2" | tr -d ' \r\n\t' | base64 -d > "$APP_DIR/$3" 2> /dev/null; then
+                echo "GitHub secret $1 is not valid base64: paste its whole value again."
+                exit 1
+              fi
+            }
+            write_secret WHIPO_ENV_B64 "${{ secrets.WHIPO_ENV_B64 }}" .env
+            write_secret WHIPO_CONFIG_B64 "${{ secrets.WHIPO_CONFIG_B64 }}" config.toml
+            write_secret WHIPO_RULES_B64 "${{ secrets.WHIPO_RULES_B64 }}" design_rules.toml
             chmod 644 "$APP_DIR/config.toml" "$APP_DIR/design_rules.toml"
             MISSING=""
             [ -s "$APP_DIR/config.toml" ] || MISSING="$MISSING WHIPO_CONFIG_B64"
