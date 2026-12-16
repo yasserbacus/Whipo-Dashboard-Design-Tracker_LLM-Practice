@@ -31,8 +31,9 @@ jobs:
       - name: Run Tests
         run: python -m unittest discover -s tests -v
 
+      # Commit tags only: the ECR repository has immutable tags, so a reused "latest" tag would be refused.
       - name: Build Docker Image
-        run: docker build -t "$REGISTRY/$APP_NAME:${{ github.sha }}" -t "$REGISTRY/$APP_NAME:latest" .
+        run: docker build -t "$REGISTRY/$APP_NAME:${{ github.sha }}" .
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
