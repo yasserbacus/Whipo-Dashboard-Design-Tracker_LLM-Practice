@@ -155,7 +155,7 @@ Disk: each snapshot is about 2 MB, each archived report about 0.25 MB gzip, and 
 ### Once, in AWS
 
 - An ECR repository named `whipo-audit`, in the region of your `AWS_REGION` secret.
-- An x86 EC2 instance with at least 2 GB RAM (for example t3.small) and 2 GB of swap, with Docker and the AWS CLI installed. The image is built for x86, so Graviton (t4g) instances won't run it. A full fetch can use about 1.4 GB.
+- An x86 EC2 instance with Docker and the AWS CLI installed. A 1 GB instance (t3.micro) works because the deploy adds 2 GB of swap when there is none; 2 GB RAM (t3.small) is more comfortable. The image is built for x86, so Graviton (t4g) instances won't run it. A full fetch can use about 1.4 GB.
 - The instance has an IAM role with read access to ECR (`AmazonEC2ContainerRegistryReadOnly`). No AWS keys are stored on the server.
 - The GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` belong to an IAM user that can only push to this ECR repository and change this security group.
 - Security group: port 22 from your own IP only (the workflow opens it for its runner and closes it again), 80 and 443 only once Caddy is set up, and never 8765 or 11434.

@@ -86,6 +86,14 @@ jobs:
             APP_DIR="$HOME/${{ env.APP_NAME }}"
             IMAGE="${{ env.REGISTRY }}/${{ env.APP_NAME }}:${{ github.sha }}"
             mkdir -p "$APP_DIR/${{ env.DATA_FOLDER }}"
+            # A full Figma fetch can briefly need more than a 1 GB instance has: add 2 GB of swap once.
+            if ! sudo -n swapon --show | grep -q /swapfile; then
+              sudo -n fallocate -l 2G /swapfile
+              sudo -n chmod 600 /swapfile
+              sudo -n mkswap /swapfile > /dev/null
+              sudo -n swapon /swapfile
+              grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo -n tee -a /etc/fstab > /dev/null
+            fi
             # .env, config.toml and the design rules are git-ignored: they come from encrypted
             # GitHub secrets (base64) and are rewritten on every deploy.
             umask 077
