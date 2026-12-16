@@ -31,6 +31,22 @@ jobs:
       - name: Run Tests
         run: python -m unittest discover -s tests -v
 
+      # Prints only lengths and counts, never the values.
+      - name: Check server secrets
+        env:
+          WHIPO_ENV_B64: ${{ secrets.WHIPO_ENV_B64 }}
+          WHIPO_CONFIG_B64: ${{ secrets.WHIPO_CONFIG_B64 }}
+          WHIPO_RULES_B64: ${{ secrets.WHIPO_RULES_B64 }}
+        run: |
+          failed=0
+          for name in WHIPO_ENV_B64 WHIPO_CONFIG_B64 WHIPO_RULES_B64; do
+            value=$(printf '%s' "${!name}" | tr -d ' \r\n\t')
+            unexpected=$(printf '%s' "$value" | tr -d 'A-Za-z0-9+/=' | wc -c)
+            if [ -n "$value" ] && printf '%s' "$value" | base64 -d > /dev/null 2>&1; then ok=yes; else ok=no; failed=1; fi
+            echo "$name: ${#value} characters, $unexpected unexpected, decodes: $ok"
+          done
+          exit $failed
+
       # Commit tags only: the ECR repository has immutable tags, so a reused "latest" tag would be refused.
       - name: Build Docker Image
         run: docker build -t "$REGISTRY/$APP_NAME:${{ github.sha }}" .
